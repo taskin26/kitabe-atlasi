@@ -75,6 +75,17 @@ async function istek(url, anahtar, govde, sure) {
   } catch (e) { throw { kod: e?.name === 'AbortError' ? 'zaman' : 'ag' }; }
   finally { clearTimeout(zam); }
 }
+const bekle = ms => new Promise(r => setTimeout(r, ms));
+// Gemini yoğunken (500/503) iki kez daha dener
+async function istekTekrarli(url, anahtar, govde, sure) {
+  let r;
+  for (const ms of [0, 2500, 6000]) {
+    if (ms) await bekle(ms);
+    r = await istek(url, anahtar, govde, sure);
+    if (r.ok || ![500, 502, 503, 504].includes(r.status)) return r;
+  }
+  return r;
+}
 const adres = model => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
 export async function geminiOku({ blob, anahtar, model, dil, trans, gorunen }) {
@@ -82,7 +93,7 @@ export async function geminiOku({ blob, anahtar, model, dil, trans, gorunen }) {
     contents: [{ role: 'user', parts: [{ text: istem(dil, trans, gorunen) }, { inline_data: { mime_type: 'image/jpeg', data: await base64(blob) } }] }],
     generationConfig: { responseMimeType: 'application/json' }
   };
-  const r = await istek(adres(model), anahtar, govde, 90000);
+  const r = await istekTekrarli(adres(model), anahtar, govde, 90000);
   if (!r.ok) throw { kod: 'http', durum: r.status, mesaj: r.j?.error?.message || '' };
   const parca = r.j?.candidates?.[0]?.content?.parts || [];
   const metin = parca.filter(p => !p.thought).map(p => p.text || '').join('');
@@ -90,7 +101,7 @@ export async function geminiOku({ blob, anahtar, model, dil, trans, gorunen }) {
   return jsonBul(metin);
 }
 export async function baglantiDene(anahtar, model) {
-  const r = await istek(adres(model), anahtar, { contents: [{ role: 'user', parts: [{ text: 'Sadece "tamam" yaz.' }] }] }, 30000);
+  const r = await istekTekrarli(adres(model), anahtar, { contents: [{ role: 'user', parts: [{ text: 'Sadece "tamam" yaz.' }] }] }, 30000);
   if (!r.ok) throw { kod: 'http', durum: r.status, mesaj: r.j?.error?.message || '' };
 }
 
@@ -104,7 +115,7 @@ export function okumaHatasi(e, model) {
     if (e.durum === 403) return 'Bu API anahtarının yetkisi yok. Ayarlardan anahtarı kontrol edin.';
     if (e.durum === 404) return `"${model}" modeli bulunamadı. Ayarlardan model adını değiştirin.`;
     if (e.durum === 429) return 'Gemini kullanım sınırına ulaşıldı. Biraz bekleyip tekrar deneyin.';
-    if (e.durum >= 500) return 'Gemini şu an cevap vermiyor. Biraz sonra tekrar deneyin.';
+    if (e.durum >= 500) return `Gemini şu an cevap vermiyor (${e.durum}${m ? ': ' + m.slice(0, 120) : ''}). Biraz sonra tekrar deneyin.`;
     return 'Okuma yapılamadı (' + e.durum + '). ' + m.slice(0, 160);
   }
   return 'Okuma tamamlanamadı. Tekrar deneyin.';

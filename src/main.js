@@ -41,6 +41,9 @@ async function ayarYukle() {
   try {
     anahtar = (await Preferences.get({ key: 'gemini_anahtar' })).value || '';
     model = (await Preferences.get({ key: 'gemini_model' })).value || VARSAYILAN_MODEL;
+    if (model === 'gemini-3.8-flash' && !(await Preferences.get({ key: 'model_gecis1' })).value) { // eski varsayılandan geçiş
+      model = VARSAYILAN_MODEL; await Preferences.set({ key: 'gemini_model', value: model }); await Preferences.set({ key: 'model_gecis1', value: '1' });
+    }
     ad = (await Preferences.get({ key: 'ekleyen_ad' })).value || '';
   } catch { }
 }
@@ -421,7 +424,7 @@ function ayarlar() {
     <label class="alanlbl">Gemini API anahtarı<input type="password" id="aAnahtar" autocomplete="off" placeholder="AQ.… ya da AIza…"></label>
     <label class="anahtar"><input type="checkbox" id="aGoster">Anahtarı göster</label>
     <label class="alanlbl">Model<input type="text" id="aModel" autocomplete="off"></label>
-    <p class="not">Varsayılan: ${VARSAYILAN_MODEL}. Anahtarı aistudio.google.com adresindeki "Get API key" bölümünden alabilirsiniz. Anahtar yalnızca bu telefonda saklanır.</p>
+    <p class="not">Varsayılan: ${VARSAYILAN_MODEL} (ücretsiz günlük hakkı en geniş model). Seçilen modelin hakkı dolarsa uygulama sıradaki modele kendiliğinden geçer. Anahtarı aistudio.google.com adresindeki "Get API key" bölümünden alabilirsiniz. Anahtar yalnızca bu telefonda saklanır.</p>
     <p class="durum" id="aDurum2"></p>
     <div class="eylem"><button type="button" class="btn ikincil" id="aDene">Bağlantıyı dene</button><button class="btn mavi">Kaydet</button></div>
   </form>
@@ -435,7 +438,7 @@ function ayarlar() {
   el.querySelector('#aDene').onclick = async () => {
     const { a, m: md } = al(); if (!a) return d('Önce anahtarı yapıştırın.', true);
     d('Deneniyor…');
-    try { await baglantiDene(a, md); d('Bağlantı başarılı ✓'); } catch (e) { d(okumaHatasi(e, md), true); }
+    try { const k = await baglantiDene(a, md); d('Bağlantı başarılı ✓' + (k !== md ? ` (${k} modeliyle)` : '')); } catch (e) { d(okumaHatasi(e, md), true); }
   };
   el.querySelector('#af').onsubmit = async e => {
     e.preventDefault(); const { a, m: md } = al();

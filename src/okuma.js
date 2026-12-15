@@ -1,7 +1,21 @@
 // Gemini ile yazıt okuma (Kitabe'nin motoru)
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 
-export const VARSAYILAN_MODEL = 'gemini-3.8-flash';
+export const VARSAYILAN_MODEL = 'gemini-3.5-flash-lite';
+// Ücretsiz kullanımda Flash-Lite modellerinin günlük hakkı çok daha geniş.
+// Seçilen model dolarsa ya da bulunamazsa sıradakiler denenir.
+export const YEDEK_MODELLER = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
+const zincir = model => [model, ...YEDEK_MODELLER].filter((m, i, d) => m && d.indexOf(m) === i);
+async function modelleDene(anahtar, model, govde, sure) {
+  let son;
+  for (const m of zincir(model)) {
+    const r = await istekTekrarli(adres(m), anahtar, govde, sure);
+    if (r.ok) return { r, model: m };
+    son = { kod: 'http', durum: r.status, mesaj: r.j?.error?.message || '' };
+    if (r.status !== 429 && r.status !== 404) throw son; // anahtar hatası vb.: diğer modeller de aynı sonucu verir
+  }
+  throw son;
+}
 export const DILLER = [['oto', 'Otomatik'], ['osm', 'Osmanlıca'], ['lat', 'Latince'], ['grc', 'Antik Yunanca'], ['byz', 'Bizans Yunancası']];
 const DIL_ADI = { oto: 'dili kendin belirle (Osmanlı Türkçesi, Arapça, Farsça, Latince, Antik Yunanca, Bizans Yunancası veya başka)', osm: 'Osmanlı Türkçesi (Arap harfli; Arapça/Farsça ibareler içerebilir)', lat: 'Latince', grc: 'Antik Yunanca', byz: 'Bizans (Orta Çağ) Yunancası' };
 
@@ -93,16 +107,15 @@ export async function geminiOku({ blob, anahtar, model, dil, trans, gorunen }) {
     contents: [{ role: 'user', parts: [{ text: istem(dil, trans, gorunen) }, { inline_data: { mime_type: 'image/jpeg', data: await base64(blob) } }] }],
     generationConfig: { responseMimeType: 'application/json' }
   };
-  const r = await istekTekrarli(adres(model), anahtar, govde, 90000);
-  if (!r.ok) throw { kod: 'http', durum: r.status, mesaj: r.j?.error?.message || '' };
+  const { r, model: kullanilan } = await modelleDene(anahtar, model, govde, 90000);
   const parca = r.j?.candidates?.[0]?.content?.parts || [];
   const metin = parca.filter(p => !p.thought).map(p => p.text || '').join('');
   if (!metin) throw { kod: 'bos' };
-  return jsonBul(metin);
+  return { ...jsonBul(metin), _model: kullanilan };
 }
 export async function baglantiDene(anahtar, model) {
-  const r = await istekTekrarli(adres(model), anahtar, { contents: [{ role: 'user', parts: [{ text: 'Sadece "tamam" yaz.' }] }] }, 30000);
-  if (!r.ok) throw { kod: 'http', durum: r.status, mesaj: r.j?.error?.message || '' };
+  const { model: kullanilan } = await modelleDene(anahtar, model, { contents: [{ role: 'user', parts: [{ text: 'Sadece "tamam" yaz.' }] }] }, 30000);
+  return kullanilan;
 }
 
 export function okumaHatasi(e, model) {
@@ -113,8 +126,8 @@ export function okumaHatasi(e, model) {
     const m = e.mesaj || '';
     if (e.durum === 400 && /api key/i.test(m)) return 'Gemini API anahtarı geçersiz. Ayarlardan kontrol edin.';
     if (e.durum === 403) return 'Bu API anahtarının yetkisi yok. Ayarlardan anahtarı kontrol edin.';
-    if (e.durum === 404) return `"${model}" modeli bulunamadı. Ayarlardan model adını değiştirin.`;
-    if (e.durum === 429) return 'Gemini kullanım sınırına ulaşıldı. Biraz bekleyip tekrar deneyin.';
+    if (e.durum === 404) return 'Gemini modeli bulunamadı. Ayarlardaki model adını boşaltıp kaydedin.';
+    if (e.durum === 429) return 'Tüm modellerin ücretsiz günlük hakkı doldu. Hak her gün Türkiye saatiyle 10:00–11:00 civarında yenilenir.';
     if (e.durum >= 500) return `Gemini şu an cevap vermiyor (${e.durum}${m ? ': ' + m.slice(0, 120) : ''}). Biraz sonra tekrar deneyin.`;
     return 'Okuma yapılamadı (' + e.durum + '). ' + m.slice(0, 160);
   }

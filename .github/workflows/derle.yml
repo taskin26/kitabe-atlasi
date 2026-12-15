@@ -1,0 +1,96 @@
+name: Derle ve yayınla
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: derle
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web sürümü (harita)
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.yayin.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: yayin
+        uses: actions/deploy-pages@v4
+
+  android:
+    name: Android uygulaması (APK)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Android SDK lisanslarını kabul et
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - run: npm ci
+      - run: npm run build
+      - name: Android projesini güncelle
+        run: |
+          npx cap sync android
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.${{ github.run_number }}\"/" android/app/build.gradle
+          chmod +x android/gradlew
+      - name: APK derle
+        id: apk
+        env:
+          SIFRE: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          cd android
+          if [ -z "$SIFRE" ]; then
+            echo "::warning::KEYSTORE_PASSWORD eklenmemiş, deneme (debug) APK derleniyor."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk $GITHUB_WORKSPACE/KitabeAtlasi.apk
+            echo "imzali=0" >> $GITHUB_OUTPUT
+          else
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/keystore/kitabe-atlasi.jks \
+              -Pandroid.injected.signing.store.password="$SIFRE" \
+              -Pandroid.injected.signing.key.alias=atlas \
+              -Pandroid.injected.signing.key.password="$SIFRE"
+            cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/KitabeAtlasi.apk
+            echo "imzali=1" >> $GITHUB_OUTPUT
+          fi
+      - name: Deneme APK'sını sakla
+        if: steps.apk.outputs.imzali == '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: KitabeAtlasi-deneme
+          path: KitabeAtlasi.apk
+      - name: APK'yı indirilebilir yap
+        if: steps.apk.outputs.imzali == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Kitabe Atlası 1.${{ github.run_number }}
+          body: Telefonunuzdan bu sayfayı açın ve aşağıdaki KitabeAtlasi.apk dosyasına dokunarak indirin.
+          files: KitabeAtlasi.apk
+          make_latest: true

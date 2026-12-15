@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function girisli() { return request.auth != null; }
+    function yonetici() {
+      return girisli()
+        && exists(/databases/$(database)/documents/ayarlar/yonetici)
+        && get(/databases/$(database)/documents/ayarlar/yonetici).data.uid == request.auth.uid;
+    }
+    // Kaba konum: 0,1 derecelik (~11 km) ızgaraya yuvarlanmış olmalı
+    function kaba(x) { return x is number && math.abs(x * 10 - math.round(x * 10)) < 0.0001; }
+    function metin(x, n) { return x is string && x.size() <= n; }
+
+    // Yönetici kaydı: yalnızca bir kez ve e-posta ile giriş yapmış biri oluşturabilir
+    match /ayarlar/yonetici {
+      allow read: if true;
+      allow create: if girisli()
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.resource.data.keys().hasOnly(['uid', 't'])
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /yazitlar/{id} {
+      allow read: if resource.data.gizli == false
+        || (girisli() && resource.data.uid == request.auth.uid)
+        || yonetici();
+      allow create: if girisli()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.gizli == false
+        && request.resource.data.bildirildi == false
+        && request.resource.data.keys().hasOnly(['uid', 't', 'ekleyen', 'dil', 'dilKod', 'tur', 'yazi', 'tarih',
+             'ozgun', 'transkripsiyon', 'ceviri', 'aciklama', 'guven', 'bilinen', 'bilinenNot', 'eser', 'yeni',
+             'yerTuru', 'yer', 'kaba', 'kucuk', 'gizli', 'bildirildi'])
+        && request.resource.data.kaba.keys().hasOnly(['lat', 'lng'])
+        && kaba(request.resource.data.kaba.lat) && kaba(request.resource.data.kaba.lng)
+        && metin(request.resource.data.ozgun, 6000)
+        && metin(request.resource.data.ceviri, 6000)
+        && metin(request.resource.data.aciklama, 3000)
+        && metin(request.resource.data.kucuk, 60000)
+        && metin(request.resource.data.ekleyen, 40);
+      // Yönetici: gizle/göster ve "müzeye bildirildi" işareti
+      allow update: if yonetici()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['gizli', 'bildirildi']);
+      allow delete: if yonetici() || (girisli() && resource.data.uid == request.auth.uid);
+    }
+
+    match /fotolar/{id} {
+      allow read: if true;
+      allow create: if girisli()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'foto'])
+        && metin(request.resource.data.foto, 900000)
+        && request.resource.data.foto.matches('^data:image/jpeg;base64,.*');
+      allow update: if false;
+      allow delete: if yonetici() || (girisli() && resource.data.uid == request.auth.uid);
+    }
+
+    // Tam konum: herkese kapalı
+    match /konumlar/{id} {
+      allow read: if yonetici() || (girisli() && resource.data.uid == request.auth.uid);
+      allow create: if girisli()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'lat', 'lng', 'dogruluk', 'kaynak', 't'])
+        && request.resource.data.lat is number && request.resource.data.lng is number;
+      allow update: if false;
+      allow delete: if yonetici() || (girisli() && resource.data.uid == request.auth.uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

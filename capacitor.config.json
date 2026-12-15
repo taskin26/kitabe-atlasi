@@ -1,0 +1,6 @@
+{
+  "appId": "com.kitabeatlasi.app",
+  "appName": "Kitabe Atlası",
+  "webDir": "dist",
+  "plugins": { "CapacitorHttp": { "enabled": false } }
+}

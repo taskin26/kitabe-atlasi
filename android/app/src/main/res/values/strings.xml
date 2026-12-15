@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kitabe Atlası</string>
+    <string name="title_activity_main">Kitabe Atlası</string>
+    <string name="package_name">com.kitabeatlasi.app</string>
+    <string name="custom_url_scheme">com.kitabeatlasi.app</string>
+</resources>
